@@ -1086,6 +1086,15 @@ class CI:
                 if r.status_code != 200:
                     cls.last_board = {"why": f"HTTP {r.status_code}"}
                     return None
+                # 没有教师权限时，服务端直接 302 到用户中心，落地页是「用户中心（学生）」。
+                # 这种情况最容易被误判成「页面改版」，所以单独给一句能照着做的话。
+                if "/_UserCenter/" in _s(getattr(r, "url", "")):
+                    cls.last_board = {
+                        "role": "student",
+                        "why": "大屏页被重定向到用户中心：当前会话没有教师权限"
+                               "（网页上切成「老师」后必须重新登录才会生效）"}
+                    cls._dump_board(r, course_id, "noperm")
+                    return None
                 soup = BeautifulSoup(r.text or "", "html.parser")
                 f = {}
                 for e in soup.find_all("input"):

@@ -32,8 +32,9 @@ d.log.ok = lambda m, *a, **k: None
 
 class R:
     status_code = 200
-    url = ""
-    def __init__(s, text=""): s.text = text
+    def __init__(s, text="", url=""):
+        s.text = text
+        s.url = url
     def json(s): return {}
 
 
@@ -49,8 +50,8 @@ STUDENT = page({"HFUserRole": '{"TUserRole":[{"ID":2,"RoleName":"学生","Inlay"
 TEACHER_ZERO = page({"HFTUserID": "7541232", "HFChecktype": "0", "HFSeconds": "0",
                      "HFRoomID": "0", "HFIsRefresh": "0", "HFTimeInterval": "0"})
 
-STATE = {"html": STUDENT}
-d.session.post = lambda *a, **k: R(STATE["html"])
+STATE = {"html": STUDENT, "url": ""}
+d.session.post = lambda *a, **k: R(STATE["html"], STATE["url"])
 d.CI.uid = lambda *a, **k: "7541232"        # 离线跑，不查真实 UID
 
 # ── 1) 学生版页面 ──
@@ -99,5 +100,14 @@ d.CI.board("298803")
 assert d.CI.student_page() is False, "教师版被误判成学生了"
 assert "已结束" in d.CI.board_why() or "没有进行中" in d.CI.board_why(), d.CI.board_why()
 print("5) 教师版页面不误判 OK：", d.CI.board_why()[:30], "...")
+
+# ── 6) 被 302 到用户中心（当前会话是学生）→ 要说清「切老师后要重新登录」 ──
+STATE["html"] = page({"HFUserRole": '{"TUserRole":[{"ID":2,"RoleName":"学生","Inlay":0}]}'})
+STATE["url"] = "https://www.duifene.com/_UserCenter/PC/CenterStudent.aspx"
+b = d.CI.board("298803")
+assert b is None and d.CI.student_page() is True
+why = d.CI.board_why()
+assert "重定向" in why and "重新登录" in why, why
+print("6) 302 到用户中心 → ", why[:52], "...")
 
 print("ALL OK")
