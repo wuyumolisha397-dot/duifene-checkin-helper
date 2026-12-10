@@ -787,6 +787,31 @@ class CI:
             log.e(f"获取签到: {ex}"); return None
 
     @classmethod
+    def now(cls, course_id):
+        """这门课此刻有没有进行中的签到。
+
+        实测（2026-12-10）：老师发起后这个接口 **5 秒内**就返回「存在签到！」，
+        而 getstudentinlogbyday 要 **29 秒**才出现这条记录。30 秒的签到等不到列表，
+        所以用它当触发器，再去大屏页取码。
+
+        返回 True/False；网络异常返回 None（当「不知道」，别乱判）。
+        """
+        if not course_id: return None
+        try:
+            r = session.post(HOST + "/_CheckIn/CheckIn.ashx",
+                             data={"action": "isnowcheckin", "cid": course_id},
+                             headers={**FORM_H, "X-Requested-With": "XMLHttpRequest",
+                                      "Referer": f"{HOST}/_CheckIn/MB/TeachCheckInAdd.aspx"},
+                             timeout=10)
+            if r.status_code != 200: return None
+            t = (r.text or "").replace(" ", "")
+            if '"msg":1' in t: return True
+            if '"msg":-1' in t: return False
+            return None
+        except Exception:
+            return None
+
+    @classmethod
     def pend(cls, rows, tried):
         """挑出一条待签到的活动；tried 记录尝试次数与下次重试时间。
 
@@ -1572,6 +1597,7 @@ class Loop:
         s._qr_direct = set()    # 试过「活动ID直签」的活动，别反复浪费请求
         s._t0 = None             # 本次点『开始监听』的时刻，用来判断活动是不是比监听还早
         s._late_told = set()     # 已提示过「这条比监听还早」的活动
+        s._fast_until = 0        # 取码被身份挡住时，60 秒内不再每秒问一次
 
     def start(s, class_id, course_name, root_widget, course_id="", delay=0,
               poll_ms=POLL_BASE_MS):
@@ -1579,7 +1605,7 @@ class Loop:
         s._cid = course_id; s._delay = delay; s._poll_ms = poll_ms
         s._pending = None; s._tick = 0; s._tried = {}; s._err = 0
         s._loc_logged = set(); s._loc_i_shown = {}; s._qr_direct = set()
-        s._t0 = datetime.now(); s._late_told = set()
+        s._t0 = datetime.now(); s._late_told = set(); s._fast_until = 0
         CI.reset(); CI.reset_uid()
         log.i(f"监听【{course_name}】签到, 延迟{delay}秒, 轮询{max(1, poll_ms // 1000)}秒")
         hub.start(CI.uid() or "")
@@ -1596,6 +1622,35 @@ class Loop:
                 delay = min(s._poll_ms * (2 ** min(s._err, 4)), 30000)
             s._rt.after(delay, s._poll)
 
+    def _fast(s):
+        """抢在「记录列表」之前发现签到：用 isnowcheckin 当触发器，直接按大屏签。
+
+        为什么要另开一条路：实测 2026-12-10 —— 老师 12:51:07 发起、窗口只到 12:51:37，
+        isnowcheckin 在 12:51:12（+5 秒）就返回「存在签到！」，而
+        getstudentinlogbyday 直到 **12:51:36（+29 秒）** 才列出这条记录。
+        30 秒的签到，等列表就是等它结束。
+
+        而提交接口 studentcheckin 只要 studentid + checkincode，不认记录 ID，
+        活动期间大屏页也是正常的（type=1 + 码），所以先知道「有」就能签。
+        """
+        if not s._cid: return
+        if time.time() < s._fast_until: return          # 身份挡住取码：一分钟内别问了
+        if CI.now(s._cid) is not True: return
+        b = s._board_cached()                           # 8 秒缓存，别每轮都拉
+        ct = _s(b.get("type")); rid = _s(b.get("ciid"))
+        if ct not in ("1", "2", "3", "4") or not rid:
+            if CI.student_page():
+                s._fast_until = time.time() + 60        # 学生版页面取不到码，等下再试
+            return
+        if rid in CI.done: return
+        st = s._tried.setdefault(rid, {"count": 0, "next": 0})
+        if st.get("next", 0) > time.time(): return
+        row = {"ID": rid, "CheckInType": ct, "CanApply": "1",
+               "CreaterDate": datetime.now().strftime(DATE_FMT)}
+        log.i(f"签到已开始（ID:{rid} 类型:{TYPE_NAME.get(ct, ct)}）"
+              f"——记录列表要 ~30 秒才出，先按大屏签")
+        s._exec(ct, row, rid)
+
     def _poll(s):
         if not s.r: return
         try:
@@ -1606,6 +1661,7 @@ class Loop:
                 return
             else:
                 s._tick += 1
+                s._fast()
                 rows = CI.fetch(s.ci)
                 if rows is None:
                     s._err += 1
