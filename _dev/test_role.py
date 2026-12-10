@@ -107,7 +107,17 @@ STATE["url"] = "https://www.duifene.com/_UserCenter/PC/CenterStudent.aspx"
 b = d.CI.board("298803")
 assert b is None and d.CI.student_page() is True
 why = d.CI.board_why()
-assert "重定向" in why and "重新登录" in why, why
-print("6) 302 到用户中心 → ", why[:52], "...")
+assert "重新登录" in why, why
+print("6) 302（学生会话）→ ", why[:52], "...")
+
+# ── 7) 302 但会话已是「老师」：说明这门课不是他教的，别叫他重登 ──
+STATE["html"] = ('<html><body><span id="Header_UserName">欢迎您，陈子豪 老师</span>'
+                 '</body></html>')
+b = d.CI.board("298803")
+assert b is None and d.CI.student_page() is True
+why = d.CI.board_why()
+assert "不是任课教师" in why and "重新登录也没用" in why, why
+assert "手动码" in why, why
+print("7) 302（老师但非任课）→ ", why[:56], "...")
 
 print("ALL OK")

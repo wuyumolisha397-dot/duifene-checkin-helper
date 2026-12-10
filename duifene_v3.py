@@ -1111,13 +1111,13 @@ class CI:
                 if r.status_code != 200:
                     cls.last_board = {"why": f"HTTP {r.status_code}"}
                     return None
-                # 没有教师权限时，服务端直接 302 到用户中心，落地页是「用户中心（学生）」。
-                # 这种情况最容易被误判成「页面改版」，所以单独给一句能照着做的话。
+                # 没有教师权限时，服务端直接 302 到用户中心，落地页是「用户中心（学生/教师）」。
+                # 这里有两种完全不同的原因，提示必须分开，否则用户会一直去重登：
+                #   ① 会话本身是学生身份 → 切「老师」后重新登录就会好
+                #   ② 会话是老师、但这门课不是他教的 → 重登一百次也没用（按课程判权限）
                 if "/_UserCenter/" in _s(getattr(r, "url", "")):
-                    cls.last_board = {
-                        "role": "student",
-                        "why": "大屏页被重定向到用户中心：当前会话没有教师权限"
-                               "（网页上切成「老师」后必须重新登录才会生效）"}
+                    why, role = cls._noperm_why(r)
+                    cls.last_board = {"role": role, "why": why}
                     cls._dump_board(r, course_id, "noperm")
                     return None
                 soup = BeautifulSoup(r.text or "", "html.parser")
@@ -1162,6 +1162,30 @@ class CI:
         # 兜底：换微信 UA 再问一次（教师页按 UA 可能有不同渲染）
         return fetch({**h, "User-Agent": MOBILE_UA})
 
+    @classmethod
+    def _noperm_why(cls, r):
+        """302 到用户中心时，从落地页读出「欢迎您，某某 老师/同学」，据此给准话。
+
+        2026-12-10 实测：同一个账号（uid 7573541）18:17 是「同学」、18:20 已切成
+        「老师」，读同一门课都被 302 —— 说明平台把权限从「账号级」收紧成了
+        「这门课的任课教师」，光切身份重登不再管用。
+        """
+        t = r.text or ""
+        m = re.search(r'id="Header_UserName"[^>]*>\s*(?:欢迎您|欢迎)[，,：:]?\s*([^<]{0,40})<', t)
+        name = _s(m.group(1)).strip() if m else ""
+        role = "noperm"
+        if "老师" in name:
+            why = (f"这门课你不是任课教师（{name}）——平台只给任课教师下发签到码，"
+                   f"重新登录也没用；看到大屏上的码请填左栏『手动码』")
+        elif "同学" in name:
+            role = "student"
+            why = ("当前会话是学生身份，平台只给任课教师下发签到码"
+                   "（若刚在网页上切成「老师」，必须重新登录才会生效）")
+        else:
+            why = ("大屏页被重定向到用户中心：这个账号对这门课没有教师权限"
+                   "（若是刚在网页上切成「老师」，必须重新登录才会生效）")
+        return why, role
+
     _bd_dump = {}
 
     @classmethod
@@ -1185,8 +1209,12 @@ class CI:
 
     @classmethod
     def student_page(cls):
-        """上一次读到的大屏页是不是「学生版」——没有任何签到码域。"""
-        return _s((cls.last_board or {}).get("role")) == "student"
+        """上一次读到的大屏页是不是拿不到码（学生版，或这门课不是他教的）。
+
+        这两种都等于「等多久都不会有码」，所以对重试逻辑是同一类：
+        不占重试次数、按分钟复查一次，用户随时填手动码就能用上。
+        """
+        return _s((cls.last_board or {}).get("role")) in ("student", "noperm")
 
     @classmethod
     def hanzi_answer(cls, course_id):
