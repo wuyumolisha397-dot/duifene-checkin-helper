@@ -57,7 +57,7 @@ python -m venv .venv
 
 二维码识别依赖 `zxing-cpp` 的 C 扩展，打包时需要在 spec 里带上（本仓库的 spec 已配置）。
 
-图标分两处，都已进包：exe 文件图标由 spec 的 `icon='assets/icon.ico'` 写进 PE 资源（8 个尺寸 16~256），窗口/任务栏图标由程序启动时读 `assets/icon_256.png`，用 `iconphoto` 挂上（`Toplevel` 一并继承）。换图标只要替换 `assets/icon_256.png` 与 `assets/icon.ico` 后重新打包，不用改代码。
+图标用默认的：spec 里不再写 `icon=`（exe 走 PyInstaller 默认图标），程序启动也不再 `iconphoto`（窗口沿用 tkinter 默认）。`assets/` 下旧的图标文件留着不参与打包，想换回来在 spec 里加回 `icon='assets/icon.ico'` 即可。
 
 ## 实现要点
 
@@ -117,7 +117,7 @@ HFUserRole = {"TUserRole":[{"ID":2,"RoleName":"学生","Inlay":0}]}
 ```
 duifene_v3.py      主程序（约 1880 行，GUI + 协议实现）
 duifene_v3.spec    PyInstaller 打包配置
-assets/            图标：icon.ico（exe 多尺寸）+ icon_256.png（窗口/任务栏）
+assets/            旧图标文件（已不参与打包，图标改用默认）
 requirements.txt   运行依赖
 _dev/test_*.py     回归测试（纯 mock，不联网）
 ```
@@ -172,6 +172,7 @@ _dev/test_*.py     回归测试（纯 mock，不联网）
 
 ## 更新记录
 
+- **v3.23** 图标改回默认：去掉 spec 的 `icon=` 与启动时的 `iconphoto`，exe 与窗口都用系统/PyInstaller 默认图标
 - **v3.22** 新增「快通路」：用 `isnowcheckin` 当触发器（实测 5 秒内就知道有签到），再去大屏取码直接提交，不再等记录列表 —— `getstudentinlogbyday` 实测要 **29 秒**才列出新活动，而很多签到只开 30 秒，等列表就是等它结束
 - **v3.21** 认出「大屏页被 302 到用户中心」= 当前会话没有教师权限，直接提示「网页上切成「老师」后必须重新登录才会生效」；此前这种情况会被误当成页面改版
 - **v3.20** 日志降噪：已判「活动已结束」的活动，把「来晚了」并进同一行，一条活动只打一句；顺带把「来晚了」的判定收到 `_exec` 里，成功时不再误报
