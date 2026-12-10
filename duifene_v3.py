@@ -1626,6 +1626,10 @@ class Loop:
         s._t0 = None             # 本次点『开始监听』的时刻，用来判断活动是不是比监听还早
         s._late_told = set()     # 已提示过「这条比监听还早」的活动
         s._fast_until = 0        # 取码被身份挡住时，60 秒内不再每秒问一次
+        s._man_done = ""         # 已经用手动码签成功的那串码，别重复提交
+        s._man_next = 0          # 手动码下一次允许尝试的时刻
+        s._man_fail = 0          # 同一串码连续失败几次
+        s._man_fail_code = ""
 
     def start(s, class_id, course_name, root_widget, course_id="", delay=0,
               poll_ms=POLL_BASE_MS):
@@ -1634,6 +1638,7 @@ class Loop:
         s._pending = None; s._tick = 0; s._tried = {}; s._err = 0
         s._loc_logged = set(); s._loc_i_shown = {}; s._qr_direct = set()
         s._t0 = datetime.now(); s._late_told = set(); s._fast_until = 0
+        s._man_done = ""; s._man_next = 0; s._man_fail = 0; s._man_fail_code = ""
         CI.reset(); CI.reset_uid()
         log.i(f"监听【{course_name}】签到, 延迟{delay}秒, 轮询{max(1, poll_ms // 1000)}秒")
         hub.start(CI.uid() or "")
@@ -1662,8 +1667,28 @@ class Loop:
         活动期间大屏页也是正常的（type=1 + 码），所以先知道「有」就能签。
         """
         if not s._cid: return
-        if time.time() < s._fast_until: return          # 身份挡住取码：一分钟内别问了
         if CI.now(s._cid) is not True: return
+        # ① 手动码优先：学生身份读不到大屏（平台只给任课教师），看到码手填之后
+        #    必须能当场签，不能等那条 30 秒后才出现的记录——30 秒的签到就废了。
+        code = _s(MANUAL.get("code")).strip()
+        if code and code != s._man_done and time.time() >= s._man_next:
+            s._man_next = time.time() + 8          # 同一个码 8 秒内不重复提交
+            ok, msg = CI.code(CI.uid(), code)
+            if ok:
+                s._man_done = code
+                s._man_fail = 0
+                log.ok(f"手动码 {code} 签上了")
+            else:
+                s._man_fail = (s._man_fail + 1) if s._man_fail_code == code else 1
+                s._man_fail_code = code
+                if s._man_fail >= 3:
+                    # 码不对就是不对，别每 8 秒敲一次；用户换了码自然会再试
+                    s._man_done = code
+                    log.w(f"手动码 {code} 连试 3 次都没签上（{msg}），已停手；换码后会自动再试")
+                else:
+                    log.w(f"手动码 {code} 没签上：{msg}")
+            return
+        if time.time() < s._fast_until: return          # 身份挡住取码：一分钟内别问了
         b = s._board_cached()                           # 8 秒缓存，别每轮都拉
         ct = _s(b.get("type")); rid = _s(b.get("ciid"))
         if ct not in ("1", "2", "3", "4") or not rid:

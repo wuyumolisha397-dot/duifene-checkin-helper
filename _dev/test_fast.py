@@ -88,4 +88,37 @@ s6._fast()
 assert s6._tried["2596421"]["count"] == cnt, "没等冷却期就又试了一次：%s" % s6._tried["2596421"]
 print("6) 失败遵守重试冷却 OK")
 
+# ── 7) 学生身份读不到大屏时，手动码要能当场签（不等 30 秒的记录） ──
+s7 = mk(); d.CI.done.clear(); submits.clear()
+STATE["board"] = None                                 # 大屏 302 / 学生版
+d.CI.student_page = classmethod(lambda cls: True)
+d.MANUAL["code"] = "8899"
+d.CI.code = classmethod(lambda cls, uid, code: (submits.append(code), (True, "签到成功！"))[1])
+s7._fast()
+assert submits == ["8899"], submits
+n = len(submits)
+s7._man_next = 0
+s7._fast()
+assert len(submits) == n, "同一个手动码签成了还在重复提交"
+print("7) 学生身份 + 手动码当场签、不重复 OK")
+
+# ── 8) 手动码错了：连试 3 次就停手，别一直敲 ──
+s8 = mk(); submits.clear(); s8._fast_until = 0
+d.CI.code = classmethod(lambda cls, uid, code: (submits.append(code), (False, "签到码错误"))[1])
+d.MANUAL["code"] = "0000"
+for _ in range(6):
+    s8._man_next = 0
+    s8._fast()
+assert len(submits) == 3, "错了还继续敲：%s 次" % len(submits)
+print("8) 错码连试 3 次停手 OK")
+
+# ── 9) 没有进行中的签到：手动码也不该提交 ──
+s9 = mk(); submits.clear(); STATE["now"] = False
+d.MANUAL["code"] = "1234"
+s9._fast()
+assert submits == [], submits
+STATE["now"] = True
+d.MANUAL["code"] = ""
+print("9) 没活动时不提交手动码 OK")
+
 print("ALL OK")
